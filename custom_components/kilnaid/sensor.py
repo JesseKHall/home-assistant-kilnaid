@@ -81,6 +81,66 @@ SENSORS: tuple[KilnAidSensorDescription, ...] = (
         value_fn=lambda kiln: kiln.hold_remaining_seconds,
     ),
     KilnAidSensorDescription(
+        key="peak_temperature",
+        translation_key="peak_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda kiln: kiln.peak_temperature,
+    ),
+    KilnAidSensorDescription(
+        key="estimated_finish",
+        translation_key="estimated_finish",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda kiln: kiln.estimated_finish,
+    ),
+    KilnAidSensorDescription(
+        key="estimated_remaining",
+        translation_key="estimated_remaining",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        value_fn=lambda kiln: kiln.estimated_remaining_seconds,
+    ),
+    KilnAidSensorDescription(
+        key="delay_remaining",
+        translation_key="delay_remaining",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        value_fn=lambda kiln: kiln.delay_remaining_seconds,
+        exists_fn=lambda kiln: kiln.delay_remaining_seconds is not None,
+    ),
+    KilnAidSensorDescription(
+        key="firing_started",
+        translation_key="firing_started",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda kiln: kiln.firing_started_at,
+    ),
+    KilnAidSensorDescription(
+        key="firing_ended",
+        translation_key="firing_ended",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda kiln: kiln.firing_ended_at,
+    ),
+    KilnAidSensorDescription(
+        key="no_load_voltage",
+        translation_key="no_load_voltage",
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda kiln: kiln.no_load_voltage,
+        exists_fn=lambda kiln: kiln.no_load_voltage is not None,
+    ),
+    KilnAidSensorDescription(
+        key="full_load_voltage",
+        translation_key="full_load_voltage",
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda kiln: kiln.full_load_voltage,
+        exists_fn=lambda kiln: kiln.full_load_voltage is not None,
+    ),
+    KilnAidSensorDescription(
         key="total_firings",
         translation_key="total_firings",
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -117,7 +177,9 @@ def _diagnostic_descriptions(kiln: KilnData) -> list[KilnAidSensorDescription]:
                     translation_placeholders={"zone": str(zone)},
                     device_class=SensorDeviceClass.TEMPERATURE,
                     state_class=SensorStateClass.MEASUREMENT,
-                    entity_registry_enabled_default=False,
+                    # With one zone this duplicates "Temperature"; with more, the
+                    # spread between zones is the thing worth seeing.
+                    entity_registry_enabled_default=kiln.zone_count > 1,
                     value_fn=lambda data, zone=zone: data.temperature(zone),
                 ),
                 KilnAidSensorDescription(
@@ -199,10 +261,16 @@ class KilnAidSensor(KilnAidEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        if self.entity_description.key != "status" or self.kiln is None:
+        if self.kiln is None:
+            return None
+        if self.entity_description.key == "program":
+            return self.kiln.program_attributes
+        if self.entity_description.key != "status":
             return None
         return {
             "alarm": self.kiln.status.get("alarm"),
             "error_number": self.kiln.error_number,
             "error_text": self.kiln.error_text,
+            "error_hint": self.kiln.error_hint,
+            "time_remaining_raw": self.kiln.time_remaining_raw,
         }

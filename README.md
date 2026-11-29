@@ -15,6 +15,13 @@ kilns using a Bartlett Genesis controller connected to the KilnAid cloud.
 - Firing, error, and cloud-connectivity binary sensors
 - Optional controller, current, and voltage diagnostic sensors when available
 - Persistent firing records and an optional companion history card
+- Estimated finish time and time remaining, worked out from the program's
+  ramp rates and holds and the firing's progress (an estimate: a kiln that
+  cannot keep up with a ramp runs long, and a cone firing ends on heat-work)
+- Peak temperature, firing start and end times, delay-start countdown
+- Program cone, speed, type and every step as attributes of the Program sensor
+- Line voltage (no load / full load) diagnostic sensors
+- A plain-language hint for the controller's error numbers
 
 ## Firing archive (v0.2.0)
 

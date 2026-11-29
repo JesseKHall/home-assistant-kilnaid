@@ -104,3 +104,114 @@ class KilnDataTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _prometheus(mode="Idle", step="Ramp 1 of 6", t2=158, hold=(0, 0), updated=None):
+    """The shape /kilns/view returned for a real LT4 controller, 2026-11-29."""
+    return {
+        "serial_number": "1234",
+        "updatedAt": updated or datetime.now(timezone.utc).isoformat(),
+        "config": {"t_scale": "F", "num_zones": 2, "no_load": 252, "full_load": 253},
+        "latest_firing": {
+            "ended": True,
+            "start_time": "1795878874467",
+            "ended_time": "1795925246907",
+        },
+        "program": {
+            "name": "Cone 06 Med-Slow", "cone": "06", "speed": "Med-Slow", "type": "Bisc",
+            "alarm_t": 9999,
+            "steps": [
+                {"num": 1, "rt": 60, "t": 180, "hr": 1, "mn": 0},
+                {"num": 2, "rt": 120, "t": 250, "hr": 0, "mn": 0},
+                {"num": 3, "rt": 300, "t": 1000, "hr": 0, "mn": 0},
+                {"num": 4, "rt": 150, "t": 1100, "hr": 0, "mn": 0},
+                {"num": 5, "rt": 180, "t": 1578, "hr": 0, "mn": 0},
+                {"num": 6, "rt": 108, "t": 1828, "hr": 0, "mn": 0},
+            ],
+        },
+        "status": {
+            "mode": mode, "t1": 162, "t2": t2, "t3": 9999,
+            "error": {"err_num": 255, "err_text": "No Errors"},
+            "firing": {
+                "max_temp": 1825, "set_pt": 1818, "step": step, "etr": "0",
+                "hold_hour": hold[0], "hold_min": hold[1], "start_hour": 0, "start_min": 0,
+            },
+        },
+    }  # fmt: skip
+
+
+class ProgramAndFiringTest(unittest.TestCase):
+    """Fields added in 0.3.0, against a captured payload."""
+
+    def test_unfitted_thermocouple_is_not_a_temperature(self) -> None:
+        kiln = KilnData.from_api(_prometheus(), {})
+        self.assertIsNone(kiln.temperature(3))
+        self.assertEqual(kiln.temperature(1), 162)
+
+    def test_last_firing_facts(self) -> None:
+        kiln = KilnData.from_api(_prometheus(), {})
+        self.assertEqual(kiln.peak_temperature, 1825)
+        self.assertEqual(kiln.no_load_voltage, 252)
+        self.assertEqual(kiln.full_load_voltage, 253)
+        elapsed = kiln.firing_ended_at - kiln.firing_started_at
+        self.assertEqual(round(elapsed.total_seconds()), 46372)
+        self.assertEqual(kiln.delay_remaining_seconds, 0)
+        self.assertEqual(kiln.time_remaining_raw, "0")
+
+    def test_end_time_withheld_while_a_firing_is_running(self) -> None:
+        raw = _prometheus()
+        raw["latest_firing"]["ended"] = False
+        self.assertIsNone(KilnData.from_api(raw, {}).firing_ended_at)
+
+    def test_program_attributes(self) -> None:
+        attrs = KilnData.from_api(_prometheus(), {}).program_attributes
+        self.assertEqual((attrs["cone"], attrs["speed"], attrs["type"]), ("06", "Med-Slow", "Bisc"))
+        self.assertIsNone(attrs["alarm_temperature"])
+        self.assertEqual(len(attrs["steps"]), 6)
+        self.assertEqual(attrs["steps"][0], {"segment": 1, "rate": 60, "target": 180,
+                                             "hold_minutes": 60})
+
+    def test_planned_duration_matches_the_cloud_projection(self) -> None:
+        # Bartlett's own projection for this program, from 0 degrees, was 12h43m13s.
+        kiln = KilnData.from_api(_prometheus(), {})
+        self.assertEqual(kiln.planned_seconds(start_temperature=0), 45793)
+
+    def test_no_estimate_unless_firing(self) -> None:
+        kiln = KilnData.from_api(_prometheus(), {})
+        self.assertIsNone(kiln.estimated_remaining_seconds)
+        self.assertIsNone(kiln.estimated_finish)
+
+    def test_estimate_mid_ramp(self) -> None:
+        # Ramp 5 at 1339F: (1578-1339)/180 h, then (1828-1578)/108 h.
+        kiln = KilnData.from_api(_prometheus("Firing", "Ramp 5 of 6", t2=1339), {})
+        expected = (239 / 180 + 250 / 108) * 3600
+        self.assertEqual(kiln.estimated_remaining_seconds, round(expected))
+
+    def test_estimate_during_a_hold_uses_the_controller_countdown(self) -> None:
+        kiln = KilnData.from_api(
+            _prometheus("Firing", "Hold 1 of 6", t2=180, hold=(0, 25)), {}
+        )
+        rest = (70 / 120 + 750 / 300 + 100 / 150 + 478 / 180 + 250 / 108) * 3600
+        self.assertEqual(kiln.estimated_remaining_seconds, round(25 * 60 + rest))
+
+    def test_first_ramp_includes_its_hold(self) -> None:
+        kiln = KilnData.from_api(_prometheus("Firing", "Ramp 1 of 6", t2=60), {})
+        full = KilnData.from_api(_prometheus(), {}).planned_seconds(start_temperature=60)
+        self.assertEqual(kiln.estimated_remaining_seconds, full)
+
+    def test_unrecognised_segment_text_gives_no_estimate(self) -> None:
+        kiln = KilnData.from_api(_prometheus("Firing", "Cooling", t2=900), {})
+        self.assertIsNone(kiln.estimated_remaining_seconds)
+
+    def test_finish_is_whole_minutes_after_the_cloud_timestamp(self) -> None:
+        stamp = datetime(2026, 11, 30, 1, 0, 30, tzinfo=timezone.utc)
+        kiln = KilnData.from_api(
+            _prometheus("Firing", "Ramp 6 of 6", t2=1720, updated=stamp.isoformat()), {}
+        )
+        self.assertEqual(kiln.estimated_finish, datetime(2026, 11, 30, 2, 0, tzinfo=timezone.utc))
+
+    def test_error_hint(self) -> None:
+        raw = _prometheus("Error")
+        raw["status"]["error"] = {"err_num": 1, "err_text": "E-1"}
+        self.assertIn("12°F/hour", KilnData.from_api(raw, {}).error_hint)
+        self.assertIsNone(KilnData.from_api(_prometheus(), {}).error_hint)
