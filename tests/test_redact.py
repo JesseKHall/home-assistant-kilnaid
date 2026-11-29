@@ -43,6 +43,10 @@ class RedactTest(unittest.TestCase):
             self.assertNotIn(leaked, text)
         self.assertEqual(out["name"], f"Kiln {R}")
 
+    def test_secret_used_as_a_dict_key_is_scrubbed(self) -> None:
+        out = REDACT.redact({"abc-def": {"board_t": 69}}, frozenset({"abc-def"}))
+        self.assertEqual(out, {R: {"board_t": 69}})
+
     def test_empty_values_and_numbers_survive(self) -> None:
         raw = {"email": "", "id": None, "t1": 0, "ok": True}
         self.assertEqual(REDACT.redact(raw), raw)

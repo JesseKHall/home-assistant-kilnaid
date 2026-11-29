@@ -35,8 +35,9 @@ def redact(value: Any, secrets: frozenset[str] = frozenset()) -> Any:
     account's own identifiers (``secrets``) and anything shaped like an email or MAC.
     """
     if isinstance(value, dict):
+        # Keys are scrubbed too: some responses are maps keyed BY the kiln id.
         return {
-            key: REDACTED
+            redact(key, secrets) if isinstance(key, str) else key: REDACTED
             if _normalize(key) in SENSITIVE_KEYS and item not in (None, "")
             else redact(item, secrets)
             for key, item in value.items()
