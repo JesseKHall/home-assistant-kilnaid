@@ -118,6 +118,18 @@ HACS must already be installed in Home Assistant. If it is not, follow the
 3. Open **Settings → Devices & services → Add integration**.
 4. Search for **KilnAid** and enter the credentials used by the KilnAid app.
 
+## Diagnostics download (v0.2.1)
+
+**Settings → Devices & services → KilnAid → ⋮ → Download diagnostics** saves the
+raw responses of every read endpoint the KilnAid app uses to display a kiln. The
+API is undocumented, so this is how to find out what a particular controller
+actually reports.
+
+The email, password, serial numbers, kiln ids, user lists and anything shaped
+like an email or MAC address are removed before the file is written. It is still
+worth a glance before sharing it: the payload shape is not known in advance, and
+redaction can only remove what it recognises.
+
 ## Cloud API notice
 
 KilnAid does not publish an API for third-party integrations. This project uses

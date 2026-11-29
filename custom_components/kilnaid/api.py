@@ -99,6 +99,55 @@ class KilnAidApi:
                 result.append(kiln)
         return result
 
+    async def async_get_raw_snapshot(self) -> tuple[dict[str, Any], set[str]]:
+        """Fetch the unprocessed responses of every read endpoint, for diagnostics.
+
+        Returns the responses and the account's own identifiers (email, serials,
+        kiln ids) so the caller can scrub them wherever they appear. Only the
+        requests the KilnAid app itself makes to *display* a kiln are issued;
+        nothing here claims, configures or programs anything. A failing endpoint
+        is reported in place rather than failing the whole download.
+        """
+        secrets: set[str] = {self._email}
+        snapshot: dict[str, Any] = {}
+
+        async def fetch(label: str, path: str, body: dict[str, Any]) -> Any:
+            try:
+                snapshot[label] = await self._async_request("POST", path, json=body)
+            except KilnAidError as err:
+                snapshot[label] = {"error": str(err)}
+            return snapshot[label]
+
+        settings = await fetch("POST /kilns/settings", "/kilns/settings", {})
+        serials: list[str] = []
+        external_ids: list[str] = []
+        for item in settings if isinstance(settings, list) else []:
+            if not isinstance(item, Mapping):
+                continue
+            if item.get("serial_number"):
+                serials.append(str(item["serial_number"]))
+            if item.get("kiln_id"):
+                external_ids.append(str(item["kiln_id"]))
+        secrets.update(serials)
+        secrets.update(external_ids)
+
+        if serials:
+            await fetch("POST /kilns/view", "/kilns/view", {"ids": serials})
+            await fetch("POST /kilns/slim", "/kilns/slim", {"ids": serials})
+        if external_ids:
+            body = {"externalIds": external_ids}
+            await fetch("POST /kilnaid-data/settings", "/kilnaid-data/settings", body)
+            await fetch("POST /kilnaid-data/status", "/kilnaid-data/status", body)
+            await fetch(
+                "POST /kilnaid-data/diagnostics-improved",
+                "/kilnaid-data/diagnostics-improved",
+                body,
+            )
+            await fetch(
+                "POST /kilns/configSettings", "/kilns/configSettings", {"ids": external_ids}
+            )
+        return snapshot, secrets
+
     async def _async_request(self, method: str, path: str, **kwargs: Any) -> Any:
         """Perform one request, re-authenticating once if the token is rejected."""
         if self._token is None:
