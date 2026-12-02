@@ -47,6 +47,63 @@ class ArchiveTests(unittest.TestCase):
         self.assertIsNone(self.archive.latest_end("kiln", not_before=450))
         self.assertIsNone(self.archive.latest_end("other"))
 
+    def cool(self, start, peak, constant, until, ambient=50, step=120):
+        """Fire, then Newton-cool from `peak` with the given time constant."""
+        self.observe(start, "Firing", temperature=ambient)
+        self.observe(start + 100, "Firing", temperature=peak)
+        t = start + 200
+        while t <= start + 200 + until:
+            temp = ambient + (peak - ambient) * module.math.exp(-(t - start - 200) / constant)
+            self.observe(t, "Complete", temperature=temp)
+            t += step
+        return start + 200
+
+    def test_cooling_estimate_from_rate(self):
+        self.assertIsNone(self.archive.cooling_seconds("kiln", 125, 70))
+        self.observe(100, "Firing", temperature=50)
+        self.assertIsNone(self.archive.cooling_seconds("kiln", 125, 70))
+        end = self.cool(1000, 1900, 5 * 3600, 600)
+        # Ten minutes of cooling is not a rate.
+        self.assertIsNone(self.archive.cooling_seconds("kiln", 125, 70))
+        self.archive = module.FiringArchive()
+        self.observe(900, "Idle")  # the start is seen, so 50 is the room
+        end = self.cool(1000, 1900, 5 * 3600, 4 * 3600)
+        last = self.archive.data["kilns"]["kiln"]["last"]["timestamp"]
+        seconds, basis = self.archive.cooling_seconds("kiln", 125, 70)
+        self.assertEqual(basis, "cooling rate")
+        expected = 5 * 3600 * module.math.log(1850 / 75) - (last - end)
+        self.assertAlmostEqual(seconds, expected, delta=120)
+        # Withheld while hotter than the ceiling.
+        self.assertIsNone(self.archive.cooling_seconds("kiln", 125, 70, rate_ceiling=500))
+
+    def test_cooling_estimate_none_once_cool(self):
+        self.cool(1000, 1900, 3600, 6 * 3600)
+        self.assertIsNone(self.archive.cooling_seconds("kiln", 125, 70))
+
+    def test_cooling_estimate_from_previous_firing(self):
+        first = self.cool(1000, 1900, 5 * 3600, 20 * 3600)
+        took = next(s[0] / 1000 for s in self.fires[0]["samples"]
+                    if s[0] / 1000 > first and s[1] <= 125) - first
+        # Same curve again: known from the moment it ends, hot or not.
+        second = self.cool(200000, 1900, 5 * 3600, 0)
+        seconds, basis = self.archive.cooling_seconds("kiln", 125, 70, rate_ceiling=1000)
+        self.assertEqual(basis, "previous firing")
+        self.assertAlmostEqual(seconds, took, delta=300)
+        # A fuller kiln, cooling 20% slower: the pace carries over.
+        self.archive.data["kilns"]["kiln"]["fires"].pop()
+        self.archive.data["kilns"]["kiln"]["last"] = None
+        third = self.cool(400000, 1900, 6 * 3600, 2 * 3600)
+        seconds, basis = self.archive.cooling_seconds("kiln", 125, 70)
+        self.assertEqual(basis, "previous firing")
+        expected = 6 * 3600 * module.math.log(1850 / 75) - 2 * 3600
+        self.assertAlmostEqual(seconds, expected, delta=900)
+
+    def test_cooling_estimate_ignores_cooler_previous_firing(self):
+        self.cool(1000, 1200, 5 * 3600, 20 * 3600)
+        self.cool(200000, 1900, 5 * 3600, 0)
+        # Nothing earlier was ever this hot, and there is no rate yet.
+        self.assertIsNone(self.archive.cooling_seconds("kiln", 125, 70))
+
     def test_restart_and_unknown_do_not_split(self):
         self.observe(100, "Firing", temperature=100)
         self.assertFalse(self.observe(150, "Not Connected"))

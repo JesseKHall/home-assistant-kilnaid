@@ -18,6 +18,10 @@ kilns using a Bartlett Genesis controller connected to the KilnAid cloud.
 - Estimated finish time and time remaining, worked out from the program's
   ramp rates and holds and the firing's progress (an estimate: a kiln that
   cannot keep up with a ramp runs long, and a cone firing ends on heat-work)
+- Estimated time the kiln will be cool enough to open (125°F / 52°C) while it
+  cools, learned from this kiln's own earlier cool-downs and, before there is
+  one, from its present cooling rate once it is below 1000°F. Good to an hour
+  or two: a cold night or a propped lid moves it
 - Peak temperature, firing start and end times, delay-start countdown
 - Program cone, speed, type and every step as attributes of the Program sensor
 - Line voltage (no load / full load) diagnostic sensors

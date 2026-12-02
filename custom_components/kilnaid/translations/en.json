@@ -36,6 +36,7 @@
       "peak_temperature": {"name": "Peak temperature"},
       "estimated_finish": {"name": "Estimated finish"},
       "estimated_remaining": {"name": "Estimated time remaining"},
+      "estimated_cool": {"name": "Estimated cool"},
       "delay_remaining": {"name": "Delay start remaining"},
       "firing_started": {"name": "Firing started"},
       "firing_ended": {"name": "Firing ended"},

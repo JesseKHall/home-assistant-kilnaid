@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -24,6 +24,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import KilnAidRuntimeData
+from .const import COOL_DEFAULT_AMBIENT, COOL_RATE_CEILING, COOL_TARGET
 from .coordinator import KilnAidCoordinator
 from .entity import KilnAidEntity
 from .models import KilnData
@@ -100,6 +101,13 @@ SENSORS: tuple[KilnAidSensorDescription, ...] = (
         device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.SECONDS,
         value_fn=lambda kiln: kiln.estimated_remaining_seconds,
+    ),
+    # Worked out from the firing archive, not the payload: see KilnAidSensor.
+    KilnAidSensorDescription(
+        key="estimated_cool",
+        translation_key="estimated_cool",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda kiln: None,
     ),
     KilnAidSensorDescription(
         key="delay_remaining",
@@ -254,10 +262,37 @@ class KilnAidSensor(KilnAidEntity, SensorEntity):
         kiln = self.kiln
         if kiln is None:
             return None
+        if self.entity_description.key == "estimated_cool":
+            estimate = self._cooling_estimate(kiln)
+            return estimate[0] if estimate else None
         value = self.entity_description.value_fn(kiln)
         if value is None and self.entity_description.key == "firing_ended":
             return self._observed_end(kiln)
         return value
+
+    def _cooling_estimate(self, kiln: KilnData) -> tuple[datetime, str] | None:
+        """About when the kiln will be cool enough to open, and what that rests on.
+
+        Only between the end of a firing and the target temperature. Rounded to
+        five minutes: it is not better than that, and it moves on every poll.
+        """
+        base = kiln.updated_at
+        if kiln.mode == "Firing" or base is None:
+            return None
+        unit = kiln.temperature_unit
+        result = self.coordinator.history.archive.cooling_seconds(
+            self.serial,
+            COOL_TARGET[unit],
+            COOL_DEFAULT_AMBIENT[unit],
+            COOL_RATE_CEILING[unit],
+        )
+        if result is None:
+            return None
+        seconds, basis = result
+        when = base + timedelta(seconds=seconds)
+        when = when.replace(second=0, microsecond=0)
+        when += timedelta(minutes=(2 - when.minute) % 5 - 2)
+        return when, basis
 
     def _observed_end(self, kiln: KilnData) -> datetime | None:
         """The end this integration saw, for when the cloud has not flagged one.
@@ -286,6 +321,12 @@ class KilnAidSensor(KilnAidEntity, SensorEntity):
             return None
         if self.entity_description.key == "program":
             return self.kiln.program_attributes
+        if self.entity_description.key == "estimated_cool":
+            estimate = self._cooling_estimate(self.kiln)
+            return {
+                "target": COOL_TARGET[self.kiln.temperature_unit],
+                "basis": estimate[1] if estimate else None,
+            }
         if self.entity_description.key != "status":
             return None
         return {

@@ -7,6 +7,13 @@ GAP_SECONDS = 15 * 60
 COOLING_SECONDS = 48 * 3600
 VALID_MODES = {"Firing", "Idle", "Complete", "Error", "Stopped", "Cooling"}
 
+# Cooling estimate. A kiln's cool-down is slow, repeatable and nothing in the
+# cloud predicts it, so it is worked out from what this kiln has been seen to do.
+RATE_WINDOW = 90 * 60        # recent cooling used to measure the present pace
+MIN_RATE_SPAN = 30 * 60      # ...and the least of it worth trusting
+PACE_LIMITS = (0.6, 1.6)     # how far one firing may differ from the last
+TEMPLATE_FIRES = 5
+
 
 class FiringArchive:
     """Keep observed fires, with honest boundaries and no invented readings."""
@@ -68,3 +75,79 @@ class FiringArchive:
         if end is None or (not_before is not None and end < not_before):
             return None
         return end
+
+    # ---------- cooling estimate ----------
+    @staticmethod
+    def _cooling(fire):
+        """(seconds, temperature) readings from the end of a fire onward."""
+        if fire["end"] is None:
+            return []
+        start = fire["end"] * 1000
+        return [(s[0] / 1000, s[1]) for s in fire["samples"] if s[0] >= start]
+
+    @staticmethod
+    def _first_at_or_below(readings, temperature):
+        return next((t for t, value in readings if value <= temperature), None)
+
+    def cooling_seconds(self, serial, target, default_ambient, rate_ceiling=math.inf):
+        """Seconds until the kiln reaches `target`, or None when there is no basis.
+
+        Returns (seconds, basis). Two methods, in order of preference:
+
+        "previous firing" - an earlier cool-down of this kiln covered the same
+        temperatures, so the time it took from here to the target is used,
+        stretched or shrunk by how this cool-down has been pacing against it
+        (a fuller kiln cools slower). Available from the moment a firing ends.
+
+        "cooling rate" - no earlier cool-down to go on: Newton's law of cooling
+        toward the temperature the kiln started from, with the time constant
+        measured over the last hour and a half. Needs half an hour of cooling
+        first. A glowing kiln sheds heat much faster than this assumes - on
+        2026-12-01 it said 12 hours at 1700°F for a cool-down that was heading
+        for 16 - so above `rate_ceiling` it gives no answer rather than an
+        early one.
+
+        An estimate either way. A cold night, an open garage door or a propped
+        lid all move it, and nothing here knows about them.
+        """
+        fires = self.data["kilns"].get(serial, {}).get("fires", [])
+        if not fires or fires[-1]["end"] is None:
+            return None
+        fire = fires[-1]
+        readings = self._cooling(fire)
+        if not readings:
+            return None
+        now, temperature = readings[-1]
+        if temperature <= target:
+            return None
+
+        recent = [r for r in readings if now - r[0] <= RATE_WINDOW]
+        then, before = recent[0]
+        measured = now - then >= MIN_RATE_SPAN and before - temperature >= 5
+
+        for earlier in reversed(fires[-1 - TEMPLATE_FIRES:-1]):
+            if earlier["unit"] != fire["unit"]:
+                continue
+            past = self._cooling(earlier)
+            here = self._first_at_or_below(past, temperature)
+            there = self._first_at_or_below(past, target)
+            if here is None or there is None or not past or past[0][1] < temperature:
+                continue
+            pace = 1.0
+            if measured:
+                was = self._first_at_or_below(past, before)
+                if was is not None and here - was >= MIN_RATE_SPAN / 2:
+                    pace = min(max((now - then) / (here - was), PACE_LIMITS[0]), PACE_LIMITS[1])
+            return (there - here) * pace, "previous firing"
+
+        ambient = default_ambient
+        if not fire["partial_start"] and fire["samples"]:
+            ambient = fire["samples"][0][1]
+        # A kiln started warm tells nothing about the room it is cooling into.
+        if ambient > target - 20:
+            ambient = min(default_ambient, target - 20)
+        if not measured or temperature > rate_ceiling:
+            return None
+        constant = (now - then) / math.log((before - ambient) / (temperature - ambient))
+        return constant * math.log((temperature - ambient) / (target - ambient)), "cooling rate"
+
