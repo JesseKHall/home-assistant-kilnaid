@@ -182,8 +182,14 @@ class KilnData:
         error = _dict(self.status.get("error"))
         error_number = _integer(error.get("err_num"))
         error_text = str(error.get("err_text") or "").strip().lower()
-        no_error = error_number in (None, 0, 255) and error_text in ("", "no errors")
-        return self.mode == "Error" or not no_error
+        if self.mode == "Error":
+            return True
+        # The cloud's own "No Errors" wins over the number. 255 is the usual
+        # "none", but a firing that reaches Complete reports 35 beside the same
+        # "No Errors" text (seen 2026-12-01), and that is not a fault.
+        if error_text == "no errors":
+            return False
+        return bool(error_text) or error_number not in (None, 0, 255)
 
     @property
     def error_number(self) -> int | None:

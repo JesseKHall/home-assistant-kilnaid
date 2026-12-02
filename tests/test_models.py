@@ -101,6 +101,29 @@ class KilnDataTest(unittest.TestCase):
         self.assertIsNotNone(kiln)
         self.assertFalse(kiln.error)
 
+    def test_complete_reports_number_35_with_no_errors_text(self) -> None:
+        """A finished firing reports 35/"No Errors"; the text is the verdict."""
+
+        def kiln(mode: str, number: int | None, text: str | None) -> KilnData:
+            data = KilnData.from_api(
+                {
+                    "serial_number": "1234",
+                    "status": {
+                        "mode": mode,
+                        "error": {"err_num": number, "err_text": text},
+                    },
+                },
+                {},
+            )
+            assert data is not None
+            return data
+
+        self.assertFalse(kiln("Complete", 35, "No Errors").error)
+        self.assertTrue(kiln("Firing", 1, "E-1").error)
+        self.assertTrue(kiln("Firing", 1, "").error)
+        self.assertTrue(kiln("Error", 255, "No Errors").error)
+        self.assertFalse(kiln("Idle", None, None).error)
+
 
 if __name__ == "__main__":
     unittest.main()
