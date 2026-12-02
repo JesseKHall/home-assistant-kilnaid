@@ -56,3 +56,15 @@ class FiringArchive:
                 active["peak"] = value if active["peak"] is None else max(active["peak"], value)
         kiln["last"] = {"timestamp": timestamp, "mode": mode, "counter": counter, "elapsed": elapsed}
         return True
+
+    def latest_end(self, serial, not_before=None):
+        """When the most recent fire was seen to end, as a timestamp, or None.
+
+        `not_before` is the start of the firing the caller means; an end that is
+        older than that belongs to an earlier fire and is not returned.
+        """
+        fires = self.data["kilns"].get(serial, {}).get("fires", [])
+        end = fires[-1]["end"] if fires else None
+        if end is None or (not_before is not None and end < not_before):
+            return None
+        return end

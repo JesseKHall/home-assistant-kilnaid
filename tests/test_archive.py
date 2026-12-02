@@ -35,6 +35,18 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(self.fires[0]["program"], "Cone 6")
         self.assertEqual(len(self.fires[0]["samples"]), 4)
 
+    def test_latest_end_only_for_a_finished_current_fire(self):
+        self.assertIsNone(self.archive.latest_end("kiln"))
+        self.observe(200, "Firing", temperature=100)
+        self.assertIsNone(self.archive.latest_end("kiln"))
+        self.observe(400, "Complete", temperature=1900)
+        self.observe(500, "Complete", temperature=1800)
+        self.assertEqual(self.archive.latest_end("kiln"), 400)
+        self.assertEqual(self.archive.latest_end("kiln", not_before=200), 400)
+        # The cloud is already describing a newer firing this archive missed.
+        self.assertIsNone(self.archive.latest_end("kiln", not_before=450))
+        self.assertIsNone(self.archive.latest_end("other"))
+
     def test_restart_and_unknown_do_not_split(self):
         self.observe(100, "Firing", temperature=100)
         self.assertFalse(self.observe(150, "Not Connected"))

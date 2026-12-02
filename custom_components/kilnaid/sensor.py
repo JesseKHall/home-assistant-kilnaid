@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -251,7 +252,27 @@ class KilnAidSensor(KilnAidEntity, SensorEntity):
     @property
     def native_value(self) -> Any:
         kiln = self.kiln
-        return self.entity_description.value_fn(kiln) if kiln else None
+        if kiln is None:
+            return None
+        value = self.entity_description.value_fn(kiln)
+        if value is None and self.entity_description.key == "firing_ended":
+            return self._observed_end(kiln)
+        return value
+
+    def _observed_end(self, kiln: KilnData) -> datetime | None:
+        """The end this integration saw, for when the cloud has not flagged one.
+
+        The cloud can leave `latest_firing.ended` false for hours after the
+        controller reports Complete. Never while firing, and never an end that
+        predates the firing the cloud is describing.
+        """
+        if kiln.mode == "Firing":
+            return None
+        started = kiln.firing_started_at
+        end = self.coordinator.history.archive.latest_end(
+            self.serial, started.timestamp() if started else None
+        )
+        return datetime.fromtimestamp(end, tz=timezone.utc) if end else None
 
     @property
     def native_unit_of_measurement(self) -> str | None:
